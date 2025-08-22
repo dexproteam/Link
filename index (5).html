@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="bn">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>Link Lock (Standalone with Hint Fixed)</title>
+  <style>
+    :root { --card-bg: rgba(255,255,255,0.12); --radius: 18px; }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; min-height: 100vh; display: grid; place-items: center;
+      background: linear-gradient(135deg,#ff7eb3,#ff758c,#feb47b,#86a8e7,#91eae4);
+      background-size: 600% 600%; animation: gradientBG 15s ease infinite;
+      font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial;
+      color: #fff; padding: 24px;
+    }
+    @keyframes gradientBG {0%{background-position:0% 50%}50%{background-position:100% 50%}100%{background-position:0% 50%}}
+    .card {width:100%; max-width:720px; background:var(--card-bg); border-radius:var(--radius); padding:28px;
+      box-shadow:0 10px 30px rgba(0,0,0,.25); backdrop-filter:blur(6px);}
+    h1,h2 {margin:0 0 12px;} p{margin:8px 0 18px;opacity:.95;}
+    label{display:block;margin:12px 0 6px;font-weight:600;}
+    input[type="url"],input[type="password"],input[type="text"]{
+      width:100%;padding:12px 14px;border-radius:12px;border:none;outline:none;font-size:16px;}
+    .row{display:grid;grid-template-columns:1fr;gap:12px;}
+    @media(min-width:640px){.row{grid-template-columns:1fr 1fr;}}
+    button{margin-top:14px;background:linear-gradient(90deg,#ff6a00,#ee0979);border:none;
+      padding:12px 18px;color:#fff;font-size:16px;border-radius:999px;cursor:pointer;
+      transition:transform .15s ease,box-shadow .15s ease,opacity .2s ease;}
+    button:hover{transform:translateY(-1px) scale(1.02);box-shadow:0 8px 18px rgba(0,0,0,.3);}
+    .muted{opacity:.9;font-size:14px;} .out{margin-top:14px;padding:12px 14px;background:rgba(0,0,0,.25);
+      border-radius:12px;word-break:break-all;font-family:ui-monospace,monospace;font-size:14px;}
+    .center{text-align:center;} .hidden{display:none;} footer{margin-top:18px;text-align:center;opacity:.9;font-size:14px;}
+    a.button-link{display:inline-block;text-decoration:none;}
+    .hint-text{margin:10px 0;font-style:italic;opacity:.95;}
+  </style>
+</head>
+<body>
+  <div class="card" id="create-view">
+    <h1>🔐 Link Lock Generator</h1>
+    <p class="muted">একটা লিংক, পাসওয়ার্ড ও ইচ্ছা করলে হিন্ট দিয়ে <b>লকড লিংক</b> বানান।</p>
+
+    <label for="url">লিংক (যেখানে যেতে হবে)</label>
+    <input type="url" id="url" placeholder="https://example.com" />
+
+    <label for="hint">Hint (ঐচ্ছিক)</label>
+    <input type="text" id="hint" placeholder="পাসওয়ার্ড মনে করিয়ে দেওয়ার জন্য হিন্ট" />
+
+    <div class="row">
+      <div>
+        <label for="pw">পাসওয়ার্ড</label>
+        <input type="password" id="pw" placeholder="Enter password" />
+      </div>
+      <div>
+        <label for="pw2">পাসওয়ার্ড নিশ্চিত করুন</label>
+        <input type="password" id="pw2" placeholder="Re-enter password" />
+      </div>
+    </div>
+
+    <button id="make">Generate Locked Link</button>
+    <div id="output" class="out hidden"></div>
+    <div id="copyWrap" class="center hidden">
+      <button id="copyBtn">Copy Locked Link</button>
+      <a id="openBtn" class="button-link" target="_blank"><button>Open Locked Link</button></a>
+    </div>
+
+    <footer>🌈 UI updated & Credit: Hasan Mahmud</footer>
+  </div>
+
+  <div class="card hidden" id="unlock-view">
+    <h2>🔓 Enter Password to Unlock</h2>
+    <div id="showHint" class="hint-text hidden"></div>
+    <p class="muted">এই লিংকটি পাসওয়ার্ড প্রটেক্টেড।</p>
+    <label for="unlockPw">পাসওয়ার্ড</label>
+    <input type="password" id="unlockPw" placeholder="Enter password" />
+    <button id="unlockBtn">Unlock</button>
+    <div id="unlockMsg" class="out hidden"></div>
+    <footer>🌈 UI updated & Credit: Hasan Mahmud</footer>
+  </div>
+
+<script>
+// Helpers: base64url
+const b64u={enc:(buf)=>{const b64=btoa(String.fromCharCode(...new Uint8Array(buf)));return b64.replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');},dec:(str)=>{str=str.replace(/-/g,'+').replace(/_/g,'/');const pad=str.length%4?4-(str.length%4):0;str+='='.repeat(pad);const bin=atob(str);const arr=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)arr[i]=bin.charCodeAt(i);return arr.buffer;}};
+const enc=new TextEncoder(); const dec=new TextDecoder();
+
+async function deriveKey(password,salt,iters=100000){
+  const km=await crypto.subtle.importKey("raw",enc.encode(password),{name:"PBKDF2"},false,["deriveKey"]);
+  return crypto.subtle.deriveKey({name:"PBKDF2",salt,iterations:iters,hash:"SHA-256"},km,{name:"AES-GCM",length:256},false,["encrypt","decrypt"]);
+}
+
+async function encryptUrl(url,password,hint){
+  const salt=crypto.getRandomValues(new Uint8Array(16));
+  const iv=crypto.getRandomValues(new Uint8Array(12));
+  const key=await deriveKey(password,salt,100000);
+  const ct=await crypto.subtle.encrypt({name:"AES-GCM",iv},key,enc.encode(url));
+  const payload={v:1,i:100000,s:b64u.enc(salt),iv:b64u.enc(iv),c:b64u.enc(ct),h:hint};
+  return b64u.enc(enc.encode(JSON.stringify(payload)));
+}
+
+async function decryptToUrl(blobB64u,password){
+  const jsonBytes=b64u.dec(blobB64u);
+  const payload=JSON.parse(dec.decode(jsonBytes));
+  if(payload.h){
+    document.getElementById('showHint').textContent="💡 Hint: "+payload.h;
+    document.getElementById('showHint').classList.remove('hidden');
+  }
+  const salt=new Uint8Array(b64u.dec(payload.s));
+  const iv=new Uint8Array(b64u.dec(payload.iv));
+  const ct=b64u.dec(payload.c);
+  const iterations=Number(payload.i)||100000;
+  const key=await deriveKey(password,salt,iterations);
+  const pt=await crypto.subtle.decrypt({name:"AES-GCM",iv},key,ct);
+  return dec.decode(pt);
+}
+
+// UI logic
+const createView=document.getElementById('create-view'); const unlockView=document.getElementById('unlock-view');
+function showCreate(){createView.classList.remove('hidden');unlockView.classList.add('hidden');}
+function showUnlock(){unlockView.classList.remove('hidden');createView.classList.add('hidden');}
+const params=new URLSearchParams(location.hash.replace(/^#/,''));const lockData=params.get('lock');if(lockData){showUnlock();}else{showCreate();}
+
+// Create flow
+document.getElementById('make')?.addEventListener('click',async()=>{
+  const url=document.getElementById('url').value.trim();
+  const hint=document.getElementById('hint').value.trim();
+  const p1=document.getElementById('pw').value;
+  const p2=document.getElementById('pw2').value;
+  const out=document.getElementById('output');
+  const copyWrap=document.getElementById('copyWrap');
+  const openBtn=document.getElementById('openBtn');
+  const copyBtn=document.getElementById('copyBtn');
+  out.classList.add('hidden');copyWrap.classList.add('hidden');
+
+  if(!url||!p1||!p2){out.textContent="⚠️ সব ঘর পূরণ করুন।";out.classList.remove('hidden');return;}
+  if(p1!==p2){out.textContent="❌ পাসওয়ার্ড মেলেনি।";out.classList.remove('hidden');return;}
+
+  try{
+    const blob=await encryptUrl(url,p1,hint);
+    const fullUrl=location.origin+location.pathname+"#lock="+blob;
+    out.textContent=fullUrl;out.classList.remove('hidden');copyWrap.classList.remove('hidden');
+    openBtn.href=fullUrl;
+    copyBtn.onclick=()=>{navigator.clipboard.writeText(fullUrl);copyBtn.textContent="✅ Copied!";setTimeout(()=>copyBtn.textContent="Copy Locked Link",2000);};
+  }catch(e){out.textContent="❌ Error: "+e.message;out.classList.remove('hidden');}
+});
+
+// Unlock flow
+document.getElementById('unlockBtn')?.addEventListener('click',async()=>{
+  const pw=document.getElementById('unlockPw').value;
+  const msg=document.getElementById('unlockMsg');
+  msg.classList.add('hidden');
+  try{
+    if(!pw)throw new Error("পাসওয়ার্ড লিখুন।");
+    const url=await decryptToUrl(lockData,pw);
+    location.href=url;
+  }catch(e){msg.textContent="❌ "+e.message;msg.classList.remove('hidden');}
+});
+</script>
+</body>
+</html>
